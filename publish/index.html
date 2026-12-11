@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sunbird plugins</title>
+<style>
+  :root { color-scheme: dark; --bg: #14151a; --card: #1e2028; --line: #2c2f3a; --text: #e8e9ee; --muted: #9a9eac; --accent: #f2a33a; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 640px; margin: 0 auto; padding: 24px 16px 48px; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  p.lead { color: var(--muted); margin: 0 0 20px; font-size: 14px; }
+  ol.steps { color: var(--muted); font-size: 14px; padding-left: 20px; margin: 0 0 24px; }
+  ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+  li { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px; display: flex; gap: 12px; align-items: center; }
+  .info { flex: 1; min-width: 0; }
+  .name { font-weight: 600; overflow-wrap: anywhere; }
+  .version { color: var(--muted); font-weight: 400; font-size: 13px; margin-left: 6px; }
+  .description { color: var(--muted); font-size: 14px; margin-top: 2px; }
+  button { flex: none; min-width: 104px; min-height: 44px; padding: 0 14px; border: 0; border-radius: 10px; background: var(--accent); color: #1a1205; font: inherit; font-weight: 600; cursor: pointer; }
+  button.done { background: #3fb27f; }
+  button:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+  #status { color: var(--muted); font-size: 14px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Sunbird plugins</h1>
+  <p class="lead">Direct install links for the plugins in binn/sunbird-plugins.</p>
+  <ol class="steps">
+    <li>Tap Copy link on a plugin.</li>
+    <li>In Discord, open Settings, Sunbird, Plugins, then Install plugin.</li>
+    <li>Paste the link.</li>
+  </ol>
+  <p id="status">Loading plugins…</p>
+  <ul id="plugins"></ul>
+</main>
+<script>
+  const BASE = "https://raw.githubusercontent.com/binn/sunbird-plugins/main/publish/";
+  const list = document.getElementById("plugins");
+  const status = document.getElementById("status");
+
+  async function copy(text) {
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      // Older in-app browsers have no clipboard API.
+      const area = Object.assign(document.createElement("textarea"), { value: text });
+      document.body.append(area);
+      area.select();
+      document.execCommand("copy");
+      area.remove();
+    }
+  }
+
+  function row(plugin) {
+    const item = document.createElement("li");
+    const info = document.createElement("div");
+    info.className = "info";
+    const name = document.createElement("div");
+    name.className = "name";
+    name.textContent = plugin.name;
+    const version = document.createElement("span");
+    version.className = "version";
+    version.textContent = plugin.version ?? "";
+    name.append(version);
+    const description = document.createElement("div");
+    description.className = "description";
+    description.textContent = plugin.description ?? "";
+    info.append(name, description);
+
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = "Copy link";
+    button.setAttribute("aria-label", `Copy install link for ${plugin.name}`);
+    button.addEventListener("click", async () => {
+      await copy(`${BASE}${encodeURIComponent(plugin.name)}.wasm`);
+      button.textContent = "Copied";
+      button.classList.add("done");
+      setTimeout(() => {
+        button.textContent = "Copy link";
+        button.classList.remove("done");
+      }, 1500);
+    });
+    item.append(info, button);
+    return item;
+  }
+
+  fetch("plugins.json", { cache: "no-store" })
+    .then(response => response.ok ? response.json() : Promise.reject(new Error(`HTTP ${response.status}`)))
+    .then(plugins => {
+      status.remove();
+      list.append(...plugins.map(row));
+    })
+    .catch(error => { status.textContent = `Could not load the plugin list (${error.message}).`; });
+</script>
+</body>
+</html>

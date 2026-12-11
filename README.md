@@ -8,8 +8,9 @@ Plugins for [Sunbird](https://github.com/sunbird-tools/sunbird), mostly ports of
 
 ## Installing
 
-In Sunbird's settings, add `binn/sunbird-plugins` as a plugin repository, or install a
-`.wasm` from a release with Install from file.
+Copy a plugin's link from https://binn.github.io/sunbird-plugins/ and paste it into Install plugin
+in Sunbird's settings. The links are direct, like
+`https://raw.githubusercontent.com/binn/sunbird-plugins/main/publish/copy-user-urls.wasm`.
 
 ## Building
 
@@ -20,6 +21,11 @@ sunbird commit pinned in `Cargo.toml`:
 cargo install --locked --git https://github.com/sunbird-tools/sunbird --rev <rev> plugin-pack
 plugin-pack */ --out dist
 ```
+
+## Publishing
+
+`./publish.ps1` builds every plugin into `publish/` and rewrites `publish/plugins.json`, which the
+links page lists. Commit and push the result to update the links.
 
 ## Releasing
 

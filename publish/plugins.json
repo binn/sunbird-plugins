@@ -1,0 +1,7 @@
+[
+  {
+    "name": "copy-user-urls",
+    "description": "Adds a menu row that copies the link to someone's profile",
+    "version": "1.0.0"
+  }
+]
