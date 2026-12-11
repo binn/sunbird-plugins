@@ -28,6 +28,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "custom-commands"
+version = "1.0.0"
+dependencies = [
+ "sunbird-sdk",
+]
+
+[[package]]
 name = "equivalent"
 version = "1.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -133,6 +140,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "985e7ec9bb745e6ce6535b544d84d6cd6f7ad8bd711c398938ae983b91a766d9"
 dependencies = [
  "unicode-ident",
+]
+
+[[package]]
+name = "quick-mention"
+version = "1.0.0"
+dependencies = [
+ "sunbird-sdk",
 ]
 
 [[package]]

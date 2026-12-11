@@ -5,6 +5,8 @@ Plugins for [Sunbird](https://github.com/sunbird-tools/sunbird), mostly ports of
 | Plugin | Description |
 |---|---|
 | [`copy-user-urls`](copy-user-urls) | Adds a menu row that copies the link to someone's profile |
+| [`custom-commands`](custom-commands) | Allows you to create custom slash commands / tags |
+| [`quick-mention`](quick-mention) | Adds a message action that mentions the message's author in the message box |
 
 ## Installing
 

@@ -3,5 +3,15 @@
     "name": "copy-user-urls",
     "description": "Adds a menu row that copies the link to someone's profile",
     "version": "1.0.0"
+  },
+  {
+    "name": "custom-commands",
+    "description": "Allows you to create custom slash commands / tags",
+    "version": "1.0.0"
+  },
+  {
+    "name": "quick-mention",
+    "description": "Adds a message action that mentions the message's author in the message box",
+    "version": "1.0.0"
   }
 ]
