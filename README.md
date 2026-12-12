@@ -6,7 +6,14 @@ Plugins for [Sunbird](https://github.com/sunbird-tools/sunbird), mostly ports of
 |---|---|
 | [`copy-user-urls`](copy-user-urls) | Adds a menu row that copies the link to someone's profile |
 | [`custom-commands`](custom-commands) | Allows you to create custom slash commands / tags |
+| [`dm-history`](dm-history) | Remembers the DMs you close and lists them on a page, where you can open them again |
+| [`fake-block`](fake-block) | Unfriending or blocking asks first, and can be faked on your client for 10 minutes |
+| [`max-calls`](max-calls) | Watches voice channels without joining and notifies you when someone joins |
+| [`pin-friends`](pin-friends) | Pins friends into your own categories, on a page of their own |
 | [`quick-mention`](quick-mention) | Adds a message action that mentions the message's author in the message box |
+| [`recent-unreplied`](recent-unreplied) | A header button listing recent DMs you haven't replied to, with inline replies |
+
+`dm-history`, `fake-block`, `max-calls`, `pin-friends` and `recent-unreplied` compile and lint clean but have not been run in a client yet.
 
 ## Installing
 

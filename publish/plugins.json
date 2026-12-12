@@ -10,8 +10,33 @@
     "version": "1.0.0"
   },
   {
+    "name": "dm-history",
+    "description": "Remembers every DM you've had open and lists the closed ones on a page, where you can open them again",
+    "version": "1.0.0"
+  },
+  {
+    "name": "fake-block",
+    "description": "Unfriending or blocking someone asks first, and can be faked: they just show as unfriended or blocked on your client for 10 minutes",
+    "version": "1.0.0"
+  },
+  {
+    "name": "max-calls",
+    "description": "Watch any number of voice channels without joining them, and get notified when someone joins one. Right click a voice channel or use /maxcalls to watch it.",
+    "version": "1.0.0"
+  },
+  {
+    "name": "pin-friends",
+    "description": "Pin friends into your own categories, on a page of their own. Right click a friend to pin them, or use /pinned-friends",
+    "version": "1.0.0"
+  },
+  {
     "name": "quick-mention",
     "description": "Adds a message action that mentions the message's author in the message box",
+    "version": "1.0.0"
+  },
+  {
+    "name": "recent-unreplied",
+    "description": "A header button that lists the recent DMs you haven't replied to, read or not, with their last few messages, so you can answer each one right there",
     "version": "1.0.0"
   }
 ]

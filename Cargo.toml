@@ -2,7 +2,12 @@
 members  = [
   "copy-user-urls",
   "custom-commands",
+  "dm-history",
+  "fake-block",
+  "max-calls",
+  "pin-friends",
   "quick-mention",
+  "recent-unreplied",
 ]
 resolver = "3"
 
