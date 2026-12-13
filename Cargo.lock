@@ -24,21 +24,21 @@ checksum = "3ded4057c258ba199e2d26386d3af3780957ecaee6c4ef4041c6b4b8b97c0b06"
 name = "copy-user-urls"
 version = "1.0.0"
 dependencies = [
- "sunbird-sdk",
+ "sunbird-sdk 0.8.1 (git+https://github.com/sunbird-tools/sunbird?rev=771cf46b92cd22ccdd1e31ce1d4a046fb4559639)",
 ]
 
 [[package]]
 name = "custom-commands"
 version = "1.0.0"
 dependencies = [
- "sunbird-sdk",
+ "sunbird-sdk 0.8.1 (git+https://github.com/sunbird-tools/sunbird?rev=771cf46b92cd22ccdd1e31ce1d4a046fb4559639)",
 ]
 
 [[package]]
 name = "dm-history"
 version = "1.0.0"
 dependencies = [
- "sunbird-sdk",
+ "sunbird-sdk 0.8.1 (git+https://github.com/sunbird-tools/sunbird?rev=771cf46b92cd22ccdd1e31ce1d4a046fb4559639)",
 ]
 
 [[package]]
@@ -51,7 +51,14 @@ checksum = "00d174d5400e5e8fd687ad1049e2f578285fa914201b1af7e8b112a4546bd826"
 name = "fake-block"
 version = "1.0.0"
 dependencies = [
- "sunbird-sdk",
+ "sunbird-sdk 0.8.1 (git+https://github.com/sunbird-tools/sunbird?rev=771cf46b92cd22ccdd1e31ce1d4a046fb4559639)",
+]
+
+[[package]]
+name = "fake-status"
+version = "1.0.0"
+dependencies = [
+ "sunbird-sdk 0.8.1 (git+https://github.com/sunbird-tools/sunbird?rev=f5d3c13b336d0e002cf5079dc3b22d51c22dd738)",
 ]
 
 [[package]]
@@ -135,7 +142,7 @@ dependencies = [
 name = "max-calls"
 version = "1.0.0"
 dependencies = [
- "sunbird-sdk",
+ "sunbird-sdk 0.8.1 (git+https://github.com/sunbird-tools/sunbird?rev=771cf46b92cd22ccdd1e31ce1d4a046fb4559639)",
 ]
 
 [[package]]
@@ -148,7 +155,7 @@ checksum = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
 name = "pin-friends"
 version = "1.0.0"
 dependencies = [
- "sunbird-sdk",
+ "sunbird-sdk 0.8.1 (git+https://github.com/sunbird-tools/sunbird?rev=771cf46b92cd22ccdd1e31ce1d4a046fb4559639)",
 ]
 
 [[package]]
@@ -174,7 +181,7 @@ dependencies = [
 name = "quick-mention"
 version = "1.0.0"
 dependencies = [
- "sunbird-sdk",
+ "sunbird-sdk 0.8.1 (git+https://github.com/sunbird-tools/sunbird?rev=771cf46b92cd22ccdd1e31ce1d4a046fb4559639)",
 ]
 
 [[package]]
@@ -190,7 +197,7 @@ dependencies = [
 name = "recent-unreplied"
 version = "1.0.0"
 dependencies = [
- "sunbird-sdk",
+ "sunbird-sdk 0.8.1 (git+https://github.com/sunbird-tools/sunbird?rev=771cf46b92cd22ccdd1e31ce1d4a046fb4559639)",
 ]
 
 [[package]]
@@ -253,7 +260,17 @@ name = "sunbird-sdk"
 version = "0.8.1"
 source = "git+https://github.com/sunbird-tools/sunbird?rev=771cf46b92cd22ccdd1e31ce1d4a046fb4559639#771cf46b92cd22ccdd1e31ce1d4a046fb4559639"
 dependencies = [
- "sunbird-sdk-macros",
+ "sunbird-sdk-macros 0.8.1 (git+https://github.com/sunbird-tools/sunbird?rev=771cf46b92cd22ccdd1e31ce1d4a046fb4559639)",
+ "talc",
+ "wit-bindgen",
+]
+
+[[package]]
+name = "sunbird-sdk"
+version = "0.8.1"
+source = "git+https://github.com/sunbird-tools/sunbird?rev=f5d3c13b336d0e002cf5079dc3b22d51c22dd738#f5d3c13b336d0e002cf5079dc3b22d51c22dd738"
+dependencies = [
+ "sunbird-sdk-macros 0.8.1 (git+https://github.com/sunbird-tools/sunbird?rev=f5d3c13b336d0e002cf5079dc3b22d51c22dd738)",
  "talc",
  "wit-bindgen",
 ]
@@ -262,6 +279,18 @@ dependencies = [
 name = "sunbird-sdk-macros"
 version = "0.8.1"
 source = "git+https://github.com/sunbird-tools/sunbird?rev=771cf46b92cd22ccdd1e31ce1d4a046fb4559639#771cf46b92cd22ccdd1e31ce1d4a046fb4559639"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "serde",
+ "serde_json",
+ "syn",
+]
+
+[[package]]
+name = "sunbird-sdk-macros"
+version = "0.8.1"
+source = "git+https://github.com/sunbird-tools/sunbird?rev=f5d3c13b336d0e002cf5079dc3b22d51c22dd738#f5d3c13b336d0e002cf5079dc3b22d51c22dd738"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -289,6 +318,13 @@ checksum = "9bdc62107e1a4c0a67e090afe41d515f95e3a4d0c6b14c9fdab8732613001497"
 dependencies = [
  "allocator-api2",
  "lock_api",
+]
+
+[[package]]
+name = "trace-hide"
+version = "1.0.0"
+dependencies = [
+ "sunbird-sdk 0.8.1 (git+https://github.com/sunbird-tools/sunbird?rev=771cf46b92cd22ccdd1e31ce1d4a046fb4559639)",
 ]
 
 [[package]]

@@ -8,12 +8,14 @@ Plugins for [Sunbird](https://github.com/sunbird-tools/sunbird), mostly ports of
 | [`custom-commands`](custom-commands) | Allows you to create custom slash commands / tags |
 | [`dm-history`](dm-history) | Remembers the DMs you close and lists them on a page, where you can open them again |
 | [`fake-block`](fake-block) | Unfriending or blocking asks first, and can be faked on your client for 10 minutes |
+| [`fake-status`](fake-status) | Shows others a different status from your real one, like Idle while you are on Do Not Disturb (desktop, needs a Sunbird build from 2026-12-11 or later) |
 | [`max-calls`](max-calls) | Watches voice channels without joining and notifies you when someone joins |
 | [`pin-friends`](pin-friends) | Pins friends into your own categories, on a page of their own |
 | [`quick-mention`](quick-mention) | Adds a message action that mentions the message's author in the message box |
 | [`recent-unreplied`](recent-unreplied) | A header button listing recent DMs you haven't replied to, with inline replies |
+| [`trace-hide`](trace-hide) | Hides chosen people and servers while it is on: their DMs, pings and call rings go to an inbox instead |
 
-`dm-history`, `fake-block`, `max-calls`, `pin-friends` and `recent-unreplied` compile and lint clean but have not been run in a client yet.
+`dm-history`, `fake-block`, `fake-status`, `max-calls`, `pin-friends`, `recent-unreplied` and `trace-hide` compile and lint clean but have not been run in a client yet.
 
 ## Installing
 

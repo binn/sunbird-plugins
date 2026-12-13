@@ -20,6 +20,11 @@
     "version": "1.0.0"
   },
   {
+    "name": "fake-status",
+    "description": "Shows others a different status from your real one, like Idle while you are on Do Not Disturb (Desktop)",
+    "version": "1.0.0"
+  },
+  {
     "name": "max-calls",
     "description": "Watch any number of voice channels without joining them, and get notified when someone joins one. Right click a voice channel or use /maxcalls to watch it.",
     "version": "1.0.0"
@@ -37,6 +42,11 @@
   {
     "name": "recent-unreplied",
     "description": "A header button that lists the recent DMs you haven't replied to, read or not, with their last few messages, so you can answer each one right there",
+    "version": "1.0.0"
+  },
+  {
+    "name": "trace-hide",
+    "description": "Hide chosen people and servers while you screenshare: their DMs wait in an inbox, with no notification, unread badge or ringing call, and auto mode hides when you go live. Use the eye in the header, the menu on a person or server, or /tracehide",
     "version": "1.0.0"
   }
 ]

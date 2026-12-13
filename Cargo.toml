@@ -4,10 +4,12 @@ members  = [
   "custom-commands",
   "dm-history",
   "fake-block",
+  "fake-status",
   "max-calls",
   "pin-friends",
   "quick-mention",
   "recent-unreplied",
+  "trace-hide",
 ]
 resolver = "3"
 

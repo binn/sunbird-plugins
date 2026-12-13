@@ -1,0 +1,12 @@
+[package]
+name              = "fake-status"
+version           = "1.0.0"
+edition.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = [ "cdylib" ]
+
+[dependencies]
+# Sunbird main, for the gateway_send grant the workspace's v0.8.1 SDK lacks.
+sunbird-sdk = { git = "https://github.com/sunbird-tools/sunbird", rev = "f5d3c13b336d0e002cf5079dc3b22d51c22dd738" }
