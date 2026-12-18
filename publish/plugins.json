@@ -46,7 +46,7 @@
   },
   {
     "name": "trace-hide",
-    "description": "Hide chosen people and servers while you screenshare: their DMs wait in an inbox, with no notification, unread badge or ringing call, and auto mode hides when you go live. Use the eye in the header, the menu on a person or server, or /tracehide",
-    "version": "1.0.0"
+    "description": "Hide chosen people and servers while you screenshare: their DMs wait in an inbox, with no notification, unread badge or ringing call, and auto mode hides when you go live. Use the button in the header, the menu on a person or server on desktop, the TraceHide tab on a profile or a long press on a message on phones, or /tracehide",
+    "version": "1.1.0"
   }
 ]

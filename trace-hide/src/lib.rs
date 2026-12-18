@@ -26,7 +26,10 @@ use sunbird::plugin::{
       WriteMethod,
       send,
    },
-   entities::MessageFlags,
+   entities::{
+      Message,
+      MessageFlags,
+   },
    gateway::{
       Filter,
       Payload,
@@ -35,10 +38,15 @@ use sunbird::plugin::{
    },
    host::{
       current_user,
+      defer,
       now,
+      running_on,
       sleep,
    },
-   json::Value,
+   json::{
+      Kind,
+      Value,
+   },
    log::{
       Level,
       write,
@@ -56,6 +64,7 @@ use sunbird::plugin::{
    types::{
       Icon,
       Place,
+      Platform,
    },
    ui::{
       Action,
@@ -68,6 +77,7 @@ use sunbird::plugin::{
       MenuTarget,
       Mounted,
       Node,
+      ProfileTab,
       Scroll,
       Space,
       Stack,
@@ -75,6 +85,8 @@ use sunbird::plugin::{
       TextStyle,
       UiError,
       add_menu_action,
+      add_message_action,
+      add_profile_tab,
       choose,
       mount,
       open_page,
@@ -95,8 +107,10 @@ use sunbird_sdk::{
 const DM: u64 = 1;
 const DISCORD_EPOCH: u64 = 1_420_070_400_000;
 const CONTENT_LIMIT: usize = 300;
-// Each close is a request to Discord, so they are not fired all at once
-const PANIC_GAP_MS: u32 = 350;
+// Each close or mute is a request to Discord, so they are not fired all at once
+const WRITE_GAP_MS: u32 = 350;
+// The host drops a queued event after 60 seconds
+const QUEUE_MS: u64 = 50_000;
 
 const ACTIVE_KEY: &str = "active";
 const ROWS_KEY: &str = "rows";
@@ -108,12 +122,23 @@ const CHANNEL_DELETED: u32 = 2;
 const VOICE: u32 = 3;
 const MESSAGE: u32 = 4;
 const CALL: u32 = 5;
+const SETTINGS: u32 = 6;
+
+// Not in the SDK's `Event`
+const SETTINGS_UPDATE: &str = "USER_GUILD_SETTINGS_UPDATE";
+
+// Deferred tags
+const SETTLE: u32 = 0;
 
 // Menu tags
 const HIDE_USER: u32 = 0;
 const UNHIDE_USER: u32 = 1;
 const HIDE_GUILD: u32 = 2;
 const UNHIDE_GUILD: u32 = 3;
+
+// Message action tags
+const HIDE_AUTHOR: u32 = 0;
+const UNHIDE_AUTHOR: u32 = 1;
 
 // Node tags
 const INERT: u32 = 0;
@@ -124,14 +149,21 @@ const REVEAL: u32 = 4;
 const MARK_READ: u32 = 5;
 const CLEAR: u32 = 6;
 const PANIC: u32 = 7;
-/// A button of a row on the page is tagged `TAPS` plus its place in `State::taps`.
+const PROFILE: u32 = 8;
+/// A button of a row on the page is tagged `TAPS` plus its place in
+/// `State::taps`.
 const TAPS: u32 = 100;
+/// The button on a profile tab is tagged `PROFILE_TAPS` plus its person's place
+/// in `State::profile_users`.
+const PROFILE_TAPS: u32 = 1 << 20;
 
 const EYE: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="#000" d="M12 5C6.5 5 2.7 9 1.5 12c1.2 3 5 7 10.5 7s9.3-4 10.5-7C21.3 9 17.5 5 12 5Zm0 11.5A4.5 4.5 0 1 1 12 7.5a4.5 4.5 0 0 1 0 9Zm0-7a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5Z"/></svg>"##;
 const EYE_OFF: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="#000" d="M12 5C6.5 5 2.7 9 1.5 12c1.2 3 5 7 10.5 7s9.3-4 10.5-7C21.3 9 17.5 5 12 5Zm0 11.5A4.5 4.5 0 1 1 12 7.5a4.5 4.5 0 0 1 0 9Zm0-7a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5Z"/><path fill="none" stroke="#000" stroke-width="2.2" stroke-linecap="round" d="M3.5 3.5l17 17"/></svg>"##;
 
 const DMS_QUERY: &str = "SELECT k, json_extract(CAST(v AS TEXT), '$.recipient_ids[0]') FROM \
                          channels WHERE json_extract(CAST(v AS TEXT), '$.type') = 1";
+const SETTINGS_QUERY: &str = "SELECT CAST(v AS TEXT) FROM user_guild_settings";
+const SETTINGS_PATH: &str = "/users/@me/guilds/@me/settings";
 
 #[derive(Clone, Copy, sunbird_sdk::Choice)]
 enum InboxSize {
@@ -215,6 +247,18 @@ struct Options {
       default = false
    )]
    hide_rows:  bool,
+   #[setting(
+      key = "muteHiddenDms",
+      title = "Mute hidden DMs on Discord",
+      description = "While hiding is on, mutes each hidden person's DM on your Discord account, \
+                     so phones get no push notification for them even when Discord is closed, and \
+                     unmutes them when hiding goes off. Only the DMs this plugin muted are \
+                     unmuted, and a DM you muted yourself is left alone. It does not stop \
+                     incoming call screens. Turn hiding off before you disable the plugin, or \
+                     they stay muted",
+      default = false
+   )]
+   mute_dms:   bool,
 }
 
 #[derive(Clone, sunbird_sdk::FromJson, sunbird_sdk::ToJson)]
@@ -254,6 +298,13 @@ struct SavedRow {
    json:    String,
 }
 
+/// A DM this plugin muted on Discord. It unmutes these and no others.
+#[derive(Clone, sunbird_sdk::FromJson, sunbird_sdk::ToJson)]
+struct MutedDm {
+   channel: u64,
+   user:    u64,
+}
+
 #[derive(Clone, Copy)]
 enum Tap {
    OpenDm(u64),
@@ -273,33 +324,62 @@ struct Page {
    _mounted: Mounted,
 }
 
+/// The TraceHide tab as one profile shows it.
+struct Profile {
+   status:   Node,
+   button:   Node,
+   _root:    Node,
+   _mounted: Mounted,
+}
+
 #[derive(Default)]
 struct State {
    /// The account `hidden` and `inbox` belong to, or 0 before anyone signed in.
-   account: u64,
-   active:  bool,
-   options: Option<Options>,
-   hidden:  Hidden,
-   inbox:   Vec<Letter>,
-   rows:    Vec<SavedRow>,
+   account:       u64,
+   active:        bool,
+   options:       Option<Options>,
+   hidden:        Hidden,
+   inbox:         Vec<Letter>,
+   rows:          Vec<SavedRow>,
+   /// Rows queued to come back, by channel, with when. Each stays saved until a
+   /// real event shows the queue ran.
+   returning:     Vec<(u64, u64)>,
+   /// The account's DMs this plugin muted on Discord.
+   muted:         Vec<MutedDm>,
+   /// Whether each DM is muted on Discord, as far as Discord or the client's
+   /// cache told.
+   mutes:         HashMap<u64, bool>,
+   /// `mutes` holds every DM setting of the account, so a DM missing from it is
+   /// not muted.
+   mutes_whole:   bool,
+   /// Discord tells of changes to `mutes`, so what was learned earlier still
+   /// holds.
+   mutes_live:    bool,
+   syncing:       bool,
+   resync:        bool,
+   /// The account the rows and mutes were last settled for.
+   settled:       u64,
    /// The open DM channel of each person.
-   dms:     HashMap<u64, u64>,
+   dms:           HashMap<u64, u64>,
    /// Server and channel names for the inbox.
-   names:   HashMap<u64, String>,
-   sharing: bool,
+   names:         HashMap<u64, String>,
+   sharing:       bool,
    /// Hiding is on only because auto mode turned it on.
-   auto_on: bool,
+   auto_on:       bool,
    /// An account switch was seen, so this client holds several accounts.
-   several: bool,
-   header:  Option<(Node, Mounted)>,
-   page:    Option<Page>,
-   taps:    Vec<Tap>,
+   several:       bool,
+   header:        Option<(Node, Mounted)>,
+   page:          Option<Page>,
+   taps:          Vec<Tap>,
+   profiles:      HashMap<u64, Profile>,
+   profile_users: Vec<u64>,
 }
 
 struct Held {
    _hooks:   Vec<Subscription>,
    _rows:    Vec<Action>,
    _command: Option<Command>,
+   tab:      Option<ProfileTab>,
 }
 
 thread_local! {
@@ -337,12 +417,16 @@ fn with_state<R>(run: impl FnOnce(&mut State) -> R) -> R {
       if state.account != me {
          state.account = me;
          state.dms.clear();
+         state.mutes.clear();
+         state.mutes_whole = false;
          if me == 0 {
             state.hidden = Hidden::default();
             state.inbox = Vec::new();
+            state.muted = Vec::new();
          } else {
             state.hidden = read(&format!("hidden-{me}"));
             state.inbox = read(&format!("inbox-{me}"));
+            state.muted = read(&format!("muted-{me}"));
          }
       }
       run(state)
@@ -376,6 +460,12 @@ impl State {
 
    fn save_rows(&self) {
       save(ROWS_KEY, &self.rows.to_json());
+   }
+
+   fn save_muted(&self) {
+      if self.account != 0 {
+         save(&format!("muted-{}", self.account), &self.muted.to_json());
+      }
    }
 
    fn stash(&mut self, letter: Letter) {
@@ -469,22 +559,62 @@ async fn lookup(table: &str, paths: &[&str], id: u64) -> Option<String> {
    cell_text(rows.rows.first()?.first()?)
 }
 
+/// Who each open DM is with, as Discord lists them, for when the cache has
+/// none.
+async fn fetch_dms() -> Option<HashMap<u64, u64>> {
+   let response = get("/users/@me/channels".to_owned()).await.ok()?;
+   if !(200..300).contains(&response.status) {
+      return None;
+   }
+   Some(
+      Value::parse(&response.body)?
+         .items()
+         .iter()
+         .filter_map(dm_in)
+         .collect(),
+   )
+}
+
 /// Reads who each open DM is with. Without it calls keep ringing, and a DM is
 /// only known by its message saying it is one.
 async fn load_dms() {
-   let rows = match sql(DMS_QUERY.to_owned(), Vec::new()).await {
-      Ok(rows) => rows,
+   let me = current_user().unwrap_or(0);
+   let cached: HashMap<u64, u64> = match sql(DMS_QUERY.to_owned(), Vec::new()).await {
+      Ok(rows) => {
+         rows
+            .rows
+            .iter()
+            .filter_map(|row| {
+               Some((
+                  row.get(1).and_then(cell_id)?,
+                  row.first().and_then(cell_id)?,
+               ))
+            })
+            .collect()
+      },
       Err(err) => {
-         write(Level::Warn, &format!("could not read the open DMs: {err}"));
-         return;
+         write(
+            Level::Warn,
+            &format!("could not read the open DMs from the cache: {err}"),
+         );
+         HashMap::new()
       },
    };
+   let found = if cached.is_empty() {
+      fetch_dms().await
+   } else {
+      Some(cached)
+   };
+   let Some(found) = found else {
+      write(Level::Warn, "could not read the open DMs from Discord");
+      return;
+   };
    with_state(|state| {
-      state.dms = rows
-         .rows
-         .iter()
-         .filter_map(|row| Some((row.get(1).and_then(cell_id)?, row.first().and_then(cell_id)?)))
-         .collect();
+      // The account in front changed while this was read.
+      if state.account != me {
+         return;
+      }
+      state.dms = found;
       // A DM this client was told is closed may have left its cache.
       for row in &state.rows {
          if row.account == state.account {
@@ -670,6 +800,7 @@ async fn hide_rows() {
          && state.listed(user)
    };
    let targets: Vec<(u64, u64)> = with_state(|state| {
+      hide_returning(state);
       state
          .hidden
          .users
@@ -711,33 +842,92 @@ async fn hide_rows() {
    }
 }
 
+/// Hides again the rows on their way back whose person is hidden once more.
+fn hide_returning(state: &mut State) {
+   if state.returning.is_empty() || !state.active || state.several || !state.options().hide_rows {
+      return;
+   }
+   let mut returning = std::mem::take(&mut state.returning);
+   returning.retain(|&(channel, _)| {
+      let row = state.rows.iter().find(|row| {
+         row.channel == channel && row.account == state.account && state.listed(row.user)
+      });
+      row.is_none_or(|row| enqueue(Event::ChannelDelete.name(), &row.json).is_err())
+   });
+   state.returning = returning;
+}
+
 /// Hides again the rows a new session of this account brought back.
 fn hide_saved_rows() {
    with_state(|state| {
       if !state.active || state.several || !state.options().hide_rows {
          return;
       }
+      let mut returning = std::mem::take(&mut state.returning);
       for row in &state.rows {
          if row.account == state.account && state.listed(row.user) {
             let _ = enqueue(Event::ChannelDelete.name(), &row.json);
+            returning.retain(|&(channel, _)| channel != row.channel);
+         }
+      }
+      state.returning = returning;
+   });
+}
+
+/// Called on an event Discord sent. The host runs queued events ahead of one,
+/// so a row queued in time is back and is forgotten, and one queued too long
+/// ago is queued again.
+fn rows_returned() {
+   STATE.with_borrow_mut(|state| {
+      if state.returning.is_empty() {
+         return;
+      }
+      let at = now();
+      let (back, late): (Vec<_>, Vec<_>) = std::mem::take(&mut state.returning)
+         .into_iter()
+         .partition(|&(_, queued)| at.saturating_sub(queued) < QUEUE_MS);
+      if !back.is_empty() {
+         state
+            .rows
+            .retain(|row| back.iter().all(|&(channel, _)| channel != row.channel));
+         state.save_rows();
+      }
+      for (channel, _) in late {
+         let queued = state
+            .rows
+            .iter()
+            .find(|row| row.channel == channel)
+            .is_some_and(|row| enqueue(Event::ChannelCreate.name(), &row.json).is_ok());
+         if queued {
+            state.returning.push((channel, at));
          }
       }
    });
 }
 
-/// Brings back the DM rows of `only`, or of everyone. A row that could not be
-/// queued stays saved for the next try.
+/// Brings back the DM rows of `only`, or of everyone. A row stays saved until
+/// its event is known to have run, and one that could not be queued stays saved
+/// for the next try.
 async fn restore_rows(only: Option<u64>) -> bool {
    let me = current_user();
-   let rows: Vec<SavedRow> = with_state(|state| {
-      state
-         .rows
-         .iter()
-         .filter(|row| only.is_none_or(|user| row.user == user))
-         .cloned()
-         .collect()
+   let (any, rows): (bool, Vec<SavedRow>) = with_state(|state| {
+      let wanted = |row: &&SavedRow| only.is_none_or(|user| row.user == user);
+      (
+         state.rows.iter().any(|row| wanted(&row)),
+         state
+            .rows
+            .iter()
+            .filter(wanted)
+            .filter(|row| {
+               state
+                  .returning
+                  .iter()
+                  .all(|&(channel, _)| channel != row.channel)
+            })
+            .cloned()
+            .collect(),
+      )
    });
-   let any = !rows.is_empty();
    for row in rows {
       // The channel as it is now knows its last message, so the DM shows as unread.
       let fresh = if Some(row.account) == me { fetch_dm(row.channel).await } else { None };
@@ -745,8 +935,10 @@ async fn restore_rows(only: Option<u64>) -> bool {
       match enqueue(Event::ChannelCreate.name(), &json) {
          Ok(()) => {
             with_state(|state| {
-               state.rows.retain(|saved| saved.channel != row.channel);
-               state.save_rows();
+               state
+                  .returning
+                  .retain(|&(channel, _)| channel != row.channel);
+               state.returning.push((row.channel, now()));
             });
          },
          Err(err) => {
@@ -763,19 +955,399 @@ async fn restore_rows(only: Option<u64>) -> bool {
 /// Puts the rows the way hiding and the setting say, after a start or a READY.
 async fn settle_rows() {
    let hide = with_state(|state| state.active && state.options().hide_rows);
-   if hide {
-      hide_saved_rows();
-      hide_rows().await;
-   } else {
+   if !hide {
       restore_rows(None).await;
+      return;
+   }
+   hide_saved_rows();
+   // A row whose person was unhidden when its way back was cut short.
+   let unhidden: Vec<u64> = with_state(|state| {
+      state
+         .rows
+         .iter()
+         .filter(|row| row.account == state.account && !state.listed(row.user))
+         .map(|row| row.user)
+         .collect()
+   });
+   for user in unhidden {
+      restore_rows(Some(user)).await;
+   }
+   hide_rows().await;
+}
+
+/// Whether `entry` of Discord's notification settings is the one for DMs, which
+/// has no server.
+fn for_dms(entry: &Value) -> bool {
+   entry
+      .get("guild_id")
+      .is_some_and(|guild| guild.kind() == Kind::Null || guild.unsigned() == Some(0))
+}
+
+/// Whether each channel `entry` has a setting for is muted.
+fn overrides(entry: &Value) -> Option<HashMap<u64, bool>> {
+   let list = entry.get("channel_overrides")?;
+   let muted =
+      |channel: &Value| channel.get("muted").and_then(|muted| muted.boolean()) == Some(true);
+   match list.kind() {
+      Kind::Array => {
+         Some(
+            list
+               .items()
+               .iter()
+               .filter_map(|channel| Some((id(channel, "channel_id")?, muted(channel))))
+               .collect(),
+         )
+      },
+      Kind::Object => {
+         Some(
+            list
+               .entries()
+               .iter()
+               .filter_map(|(channel, setting)| Some((channel.parse().ok()?, muted(setting))))
+               .collect(),
+         )
+      },
+      _ => None,
+   }
+}
+
+/// Reads the DM mutes READY holds. Only the READY of the account in front says
+/// that a DM missing from them is not muted, and only when it is whole or holds
+/// the settings for DMs.
+fn learn_ready(json: &Value) {
+   let Some(settings) = json.get("user_guild_settings") else {
+      return;
+   };
+   let (entries, partial) = if settings.kind() == Kind::Array {
+      (settings.items(), false)
+   } else {
+      (
+         settings
+            .get("entries")
+            .map(|entries| entries.items())
+            .unwrap_or_default(),
+         settings
+            .get("partial")
+            .and_then(|partial| partial.boolean())
+            != Some(false),
+      )
+   };
+   let me = current_user();
+   let own = me.is_some() && json.get("user").and_then(|user| id(&user, "id")) == me;
+   let found = entries
+      .iter()
+      .find(|entry| for_dms(entry))
+      .and_then(overrides);
+   with_state(|state| {
+      match found {
+         Some(found) if own => {
+            state.mutes = found;
+            state.mutes_whole = true;
+         },
+         Some(found) => state.mutes.extend(found),
+         None if own && !partial => {
+            state.mutes.clear();
+            state.mutes_whole = true;
+         },
+         None => {},
+      }
+   });
+}
+
+/// Reads the DM mutes a settings update holds. Nothing says which signed-in
+/// account it is for, so a DM missing from it stays unknown.
+fn learn_update(json: &Value) {
+   if for_dms(json)
+      && let Some(found) = overrides(json)
+   {
+      with_state(|state| state.mutes.extend(found));
+   }
+}
+
+/// The DM mutes in the client's cache, and whether it holds the settings for
+/// DMs, so that a DM missing from them is not muted.
+async fn cached_mutes() -> (HashMap<u64, bool>, bool) {
+   let mut found = HashMap::new();
+   let mut whole = false;
+   let Ok(rows) = sql(SETTINGS_QUERY.to_owned(), Vec::new()).await else {
+      return (found, whole);
+   };
+   for row in &rows.rows {
+      let entry = row
+         .first()
+         .and_then(cell_text)
+         .and_then(|json| Value::parse(&json));
+      let Some(entry) = entry else {
+         continue;
+      };
+      if let Some(list) = overrides(&entry) {
+         whole |= for_dms(&entry);
+         found.extend(list);
+      }
+   }
+   (found, whole)
+}
+
+/// Mutes or unmutes DM `channel` of account `me` on Discord, the way muting it
+/// in the client does. `Err` holds the status when Discord answered and
+/// refused.
+async fn set_muted(me: u64, channel: u64, muted: bool) -> Result<(), Option<u16>> {
+   let setting = if muted {
+      r#"{"muted":true,"mute_config":{"selected_time_window":-1,"end_time":null}}"#
+   } else {
+      r#"{"muted":false,"mute_config":null}"#
+   };
+   let sent = send(Write {
+      method: WriteMethod::Patch,
+      path:   SETTINGS_PATH.to_owned(),
+      body:   Some(format!(
+         r#"{{"channel_overrides":{{"{channel}":{setting}}}}}"#
+      )),
+   })
+   .await;
+   match sent {
+      Ok(response) if (200..300).contains(&response.status) => {
+         // The answer is the settings for DMs as they are now.
+         if let Some(entry) = Value::parse(&response.body)
+            && for_dms(&entry)
+            && let Some(found) = overrides(&entry)
+         {
+            with_state(|state| {
+               if state.account == me {
+                  state.mutes = found;
+                  state.mutes_whole = true;
+               }
+            });
+         }
+         Ok(())
+      },
+      Ok(response) => {
+         write(
+            Level::Warn,
+            &format!("Discord refused to change a DM's mute: {}", response.status),
+         );
+         Err(Some(response.status))
+      },
+      Err(err) => {
+         write(
+            Level::Warn,
+            &format!("a DM's mute was not changed: {}", err.name()),
+         );
+         Err(None)
+      },
+   }
+}
+
+fn mute_stopped(status: Option<u16>) {
+   let why = match status {
+      Some(429) => "Discord is rate limiting".to_owned(),
+      Some(status) => format!("Discord answered {status}"),
+      None => "the request failed".to_owned(),
+   };
+   toast(&format!(
+      "TraceHide: stopped changing DM mutes, {why}. It tries again when hiding changes or Discord \
+       restarts."
+   ));
+}
+
+/// One pass of `sync_mutes`. False when a request failed and the rest was left
+/// as it is.
+async fn mute_pass(announce: bool) -> bool {
+   let Some(me) = current_user() else {
+      return true;
+   };
+   let wanted = |state: &State, user: u64| {
+      state.account == me && state.active && state.options().mute_dms && state.listed(user)
+   };
+   let (stale, fresh): (Vec<u64>, Vec<(u64, u64)>) = with_state(|state| {
+      (
+         state
+            .muted
+            .iter()
+            .filter(|dm| !wanted(state, dm.user))
+            .map(|dm| dm.channel)
+            .collect(),
+         state
+            .hidden
+            .users
+            .iter()
+            .filter_map(|user| Some((user.id, *state.dms.get(&user.id)?)))
+            .filter(|&(user, channel)| {
+               wanted(state, user) && state.muted.iter().all(|dm| dm.channel != channel)
+            })
+            .collect(),
+      )
+   });
+   for channel in stale {
+      let still = current_user() == Some(me)
+         && with_state(|state| {
+            state
+               .muted
+               .iter()
+               .any(|dm| dm.channel == channel && !wanted(state, dm.user))
+         });
+      if !still {
+         continue;
+      }
+      let sent = set_muted(me, channel, false).await;
+      if let Err(status) = sent {
+         mute_stopped(status);
+         return false;
+      }
+      with_state(|state| {
+         if state.account == me {
+            state.muted.retain(|dm| dm.channel != channel);
+            state.save_muted();
+         }
+      });
+      sleep(WRITE_GAP_MS).await;
+   }
+   if fresh.is_empty() {
+      return true;
+   }
+   let (cached, whole) = cached_mutes().await;
+   with_state(|state| {
+      if state.account != me {
+         return;
+      }
+      // What was learned earlier may be out of date when Discord tells of no
+      // changes.
+      if !state.mutes_live {
+         state.mutes.clear();
+         state.mutes_whole = false;
+      }
+      for (channel, muted) in cached {
+         state.mutes.entry(channel).or_insert(muted);
+      }
+      state.mutes_whole |= whole;
+   });
+   let mut unknown = 0;
+   for (user, channel) in fresh {
+      if current_user() != Some(me) {
+         return true;
+      }
+      // Recorded before the request, so a mute whose answer got lost is still
+      // taken back.
+      let known = with_state(|state| {
+         if !wanted(state, user) || state.muted.iter().any(|dm| dm.channel == channel) {
+            return Some(true);
+         }
+         let muted = match state.mutes.get(&channel) {
+            Some(muted) => *muted,
+            None if state.mutes_whole => false,
+            None => return None,
+         };
+         if !muted {
+            state.muted.push(MutedDm { channel, user });
+            state.save_muted();
+         }
+         Some(muted)
+      });
+      match known {
+         // Muted by you, so not this plugin's to unmute, or no longer wanted.
+         Some(true) => continue,
+         Some(false) => {},
+         None => {
+            unknown += 1;
+            continue;
+         },
+      }
+      let sent = set_muted(me, channel, true).await;
+      if let Err(status) = sent {
+         // Discord answered, so nothing changed. Without an answer it may have.
+         if status.is_some() {
+            with_state(|state| {
+               if state.account == me {
+                  state.muted.retain(|dm| dm.channel != channel);
+                  state.save_muted();
+               }
+            });
+         }
+         mute_stopped(status);
+         return false;
+      }
+      sleep(WRITE_GAP_MS).await;
+   }
+   if unknown > 0 {
+      write(
+         Level::Warn,
+         &format!(
+            "{unknown} hidden DMs were not muted: neither Discord nor the cache told whether you \
+             muted them yourself"
+         ),
+      );
+      if announce {
+         toast(&format!(
+            "TraceHide: {unknown} hidden DM{} not muted on Discord, since it could not be read \
+             whether you muted {} yourself.",
+            if unknown == 1 { " was" } else { "s were" },
+            if unknown == 1 { "it" } else { "them" }
+         ));
+      }
+   }
+   true
+}
+
+/// Makes the mutes on Discord match what hiding, the list and the setting say:
+/// unmutes the DMs this plugin muted that should not be muted now, and mutes
+/// the hidden people's DMs that are known not to be muted.
+async fn sync_mutes(announce: bool) {
+   let busy = STATE.with_borrow_mut(|state| {
+      if state.syncing {
+         state.resync = true;
+      }
+      std::mem::replace(&mut state.syncing, true)
+   });
+   if busy {
+      return;
+   }
+   loop {
+      let done = mute_pass(announce).await;
+      let again = STATE.with_borrow_mut(|state| {
+         let again = done && std::mem::take(&mut state.resync);
+         state.resync = false;
+         state.syncing = again;
+         again
+      });
+      if !again {
+         return;
+      }
+   }
+}
+
+/// Reads the DMs and puts the rows and mutes the way hiding and the settings
+/// say.
+async fn settle() {
+   load_dms().await;
+   settle_rows().await;
+   sync_mutes(false).await;
+}
+
+fn phone() -> bool {
+   matches!(running_on(), Platform::Android | Platform::Ios)
+}
+
+/// An open or crossed-out eye. Phones draw no SVG, so they get the nearest Mana
+/// icons.
+fn eye(open: bool) -> Icon {
+   match (phone(), open) {
+      (true, true) => Icon::Mana("EyePlus".to_owned()),
+      (true, false) => Icon::Mana("PrivacyAndSafety".to_owned()),
+      (false, true) => Icon::Svg(EYE.to_owned()),
+      (false, false) => Icon::Svg(EYE_OFF.to_owned()),
    }
 }
 
 fn header_look(active: bool) -> Component {
    Component::Button(Button {
-      label:    if active { "TraceHide: hiding" } else { "TraceHide: off" }.to_owned(),
-      icon:     Some(Icon::Svg(if active { EYE_OFF } else { EYE }.to_owned())),
-      style:    ButtonStyle::Icon,
+      label: if active {
+         "TraceHide: hiding"
+      } else {
+         "TraceHide: off"
+      }
+      .to_owned(),
+      icon: Some(eye(!active)),
+      style: ButtonStyle::Icon,
       active,
       disabled: false,
    })
@@ -802,15 +1374,16 @@ async fn set_active(on: bool, announce: bool) {
       if announce {
          toast("TraceHide is hiding");
       }
-      return;
+   } else {
+      restore_rows(None).await;
+      let (unread, sharing) = with_state(|state| (state.unread(), state.sharing));
+      if unread > 0 && !sharing {
+         toast(&format!("TraceHide is off. {unread} new in the inbox"));
+      } else if announce {
+         toast("TraceHide is off");
+      }
    }
-   restore_rows(None).await;
-   let (unread, sharing) = with_state(|state| (state.unread(), state.sharing));
-   if unread > 0 && !sharing {
-      toast(&format!("TraceHide is off. {unread} new in the inbox"));
-   } else if announce {
-      toast("TraceHide is off");
-   }
+   sync_mutes(announce).await;
 }
 
 /// Your own voice state says whether you are live. Auto mode turns hiding on
@@ -847,7 +1420,7 @@ async fn voice(json: &Value) {
    }
 }
 
-async fn hide_user(user: u64) -> String {
+async fn hide_user(user: u64, known: Option<String>) -> String {
    let Some(me) = current_user() else {
       return "You are not signed in yet.".to_owned();
    };
@@ -859,6 +1432,7 @@ async fn hide_user(user: u64) -> String {
    }
    let name = lookup("users", &["global_name", "username"], user)
       .await
+      .or(known)
       .unwrap_or_else(|| format!("User {user}"));
    with_state(|state| {
       if !state.listed(user) {
@@ -872,6 +1446,7 @@ async fn hide_user(user: u64) -> String {
    load_dms().await;
    hide_rows().await;
    with_state(redraw);
+   sync_mutes(true).await;
    format!("{name} is hidden while hiding is on.")
 }
 
@@ -887,7 +1462,21 @@ async fn unhide_user(user: u64) -> String {
    });
    restore_rows(Some(user)).await;
    with_state(redraw);
-   if removed { "They are no longer hidden." } else { "They were not hidden." }.to_owned()
+   sync_mutes(true).await;
+   if removed {
+      "They are no longer hidden."
+   } else {
+      "They were not hidden."
+   }
+   .to_owned()
+}
+
+async fn toggle_user(user: u64) -> String {
+   if with_state(|state| state.listed(user)) {
+      unhide_user(user).await
+   } else {
+      hide_user(user, None).await
+   }
 }
 
 async fn hide_guild(guild: u64) -> String {
@@ -1011,7 +1600,7 @@ async fn panic() {
             );
          },
       }
-      sleep(PANIC_GAP_MS).await;
+      sleep(WRITE_GAP_MS).await;
    }
    toast(&format!(
       "TraceHide: closed {closed} DM{}.",
@@ -1094,8 +1683,96 @@ fn button(tag: u32, label: &str, style: ButtonStyle) -> Result<Node, UiError> {
    )
 }
 
+/// A row that wraps, so a name and its buttons fit a phone.
 fn line() -> Result<Node, UiError> {
-   Node::create(INERT, &Component::Row(stack(Space::Md, Align::Center)))
+   Node::create(
+      INERT,
+      &Component::Row(Stack {
+         gap:   Space::Md,
+         align: Align::Center,
+         wrap:  true,
+      }),
+   )
+}
+
+/// What the TraceHide tab says on `user`'s profile, and its button.
+fn profile_look(state: &State, user: u64) -> (Component, Component) {
+   let own = state.account == user;
+   let listed = state.listed(user);
+   let status = if own {
+      "This is you."
+   } else if !listed {
+      "Not hidden. Once hidden, their DMs, pings and calls wait in the TraceHide inbox while \
+       hiding is on."
+   } else if state.active {
+      "Hidden, and hiding is on."
+   } else {
+      "On your TraceHide list. Hiding is off, so nothing is hidden right now."
+   };
+   (
+      Component::Text(Text {
+         value: status.to_owned(),
+         style: TextStyle::Body,
+         color: None,
+      }),
+      Component::Button(Button {
+         label:    if listed {
+            "Unhide"
+         } else {
+            "Hide with TraceHide"
+         }
+         .to_owned(),
+         icon:     None,
+         style:    if listed {
+            ButtonStyle::Secondary
+         } else {
+            ButtonStyle::Primary
+         },
+         active:   false,
+         disabled: own,
+      }),
+   )
+}
+
+/// Draws the TraceHide tab on `user`'s profile, which just opened.
+fn show_profile(user: u64) -> Result<(), UiError> {
+   with_state(|state| {
+      let place = state
+         .profile_users
+         .iter()
+         .position(|known| *known == user)
+         .unwrap_or_else(|| {
+            state.profile_users.push(user);
+            state.profile_users.len() - 1
+         });
+      let (status, button) = profile_look(state, user);
+      let root = Node::create(INERT, &Component::Column(stack(Space::Md, Align::Stretch)))?;
+      let status = Node::create(INERT, &status)?;
+      let button = Node::create(PROFILE_TAPS + u32::try_from(place).unwrap_or(0), &button)?;
+      root.insert(&status, None);
+      root.insert(&button, None);
+      let mounted = HELD
+         .with_borrow(|held| {
+            let tab = held.as_ref()?.tab.as_ref()?;
+            Some(tab.show(user, &root))
+         })
+         .ok_or(UiError::Failed)??;
+      state.profiles.insert(user, Profile {
+         status,
+         button,
+         _root: root,
+         _mounted: mounted,
+      });
+      Ok(())
+   })
+}
+
+fn redraw_profiles(state: &State) {
+   for (user, profile) in &state.profiles {
+      let (status, button) = profile_look(state, *user);
+      let _ = profile.status.update(&status);
+      let _ = profile.button.update(&button);
+   }
 }
 
 fn people(state: &mut State, body: &Node) -> Result<(), UiError> {
@@ -1103,7 +1780,9 @@ fn people(state: &mut State, body: &Node) -> Result<(), UiError> {
    if state.hidden.users.is_empty() {
       body.insert(
          &text(
-            "Nobody yet. Hide someone from the menu on them, or with /tracehide hide.".to_owned(),
+            "Nobody yet. Hide someone from the menu on them on desktop, from the TraceHide tab on \
+             their profile or a long press on their message on a phone, or with /tracehide hide."
+               .to_owned(),
             TextStyle::Muted,
          )?,
          None,
@@ -1242,6 +1921,7 @@ fn body(state: &mut State, revealed: bool) -> Result<Node, UiError> {
 }
 
 fn redraw(state: &mut State) {
+   redraw_profiles(state);
    let Some(mut page) = state.page.take() else {
       return;
    };
@@ -1372,11 +2052,11 @@ async fn tapped(tap: Tap) {
    }
 }
 
-fn menu_row(label: &str, icon: &str) -> MenuAction {
+fn menu_row(label: &str, open: bool) -> MenuAction {
    MenuAction {
       row:         Choice {
          label:  label.to_owned(),
-         icon:   Some(Icon::Svg(icon.to_owned())),
+         icon:   Some(eye(open)),
          danger: false,
       },
       priority:    0,
@@ -1454,8 +2134,8 @@ struct TraceHide;
 
 #[sunbird_sdk::plugin(
    grants: [rewrite, discord_write],
-   description: "Hide chosen people and servers while you screenshare: their DMs wait in an inbox, with no notification, unread badge or ringing call, and auto mode hides when you go live. Use the eye in the header, the menu on a person or server, or /tracehide",
-   version: "1.0.0",
+   description: "Hide chosen people and servers while you screenshare: their DMs wait in an inbox, with no notification, unread badge or ringing call, and auto mode hides when you go live. Use the button in the header, the menu on a person or server on desktop, the TraceHide tab on a profile or a long press on a message on phones, or /tracehide",
+   version: "1.1.0",
    author: "binn",
    settings: Options,
 )]
@@ -1469,10 +2149,12 @@ impl Plugin for TraceHide {
       let active = storage::get(ACTIVE_KEY)
          .and_then(|json| bool::parse(&json))
          .unwrap_or(true);
+      let me = current_user().unwrap_or(0);
       STATE.with_borrow_mut(|state| {
          state.active = active;
          state.options = Some(Options::load());
          state.rows = read(ROWS_KEY);
+         state.settled = me;
       });
 
       let mut hooks = vec![
@@ -1497,30 +2179,60 @@ impl Plugin for TraceHide {
             Err(err) => write(Level::Warn, &format!("no {}: {}", event.name(), err.name())),
          }
       }
+      match subscribe(SETTINGS, SETTINGS_UPDATE, all) {
+         Ok(hook) => {
+            hooks.push(hook);
+            STATE.with_borrow_mut(|state| state.mutes_live = true);
+         },
+         Err(err) => {
+            write(
+               Level::Info,
+               &format!("no {SETTINGS_UPDATE}: {}", err.name()),
+            )
+         },
+      }
 
       let mut rows = Vec::new();
-      for (tag, target, label, icon) in [
-         (HIDE_USER, MenuTarget::User, "Hide with TraceHide", EYE_OFF),
-         (UNHIDE_USER, MenuTarget::User, "Unhide from TraceHide", EYE),
+      for (tag, target, label, open) in [
+         (HIDE_USER, MenuTarget::User, "Hide with TraceHide", false),
+         (UNHIDE_USER, MenuTarget::User, "Unhide from TraceHide", true),
          (
             HIDE_GUILD,
             MenuTarget::Guild,
             "Hide Server with TraceHide",
-            EYE_OFF,
+            false,
          ),
          (
             UNHIDE_GUILD,
             MenuTarget::Guild,
             "Unhide Server from TraceHide",
-            EYE,
+            true,
          ),
       ] {
-         match add_menu_action(tag, target, &menu_row(label, icon)) {
+         match add_menu_action(tag, target, &menu_row(label, open)) {
             Ok(row) => rows.push(row),
             Err(UiError::NotOnThisPlatform) => {},
             Err(err) => write(Level::Warn, &format!("no menu row: {}", err.name())),
          }
       }
+      for (tag, label, open) in [
+         (HIDE_AUTHOR, "Hide Author with TraceHide", false),
+         (UNHIDE_AUTHOR, "Unhide Author from TraceHide", true),
+      ] {
+         match add_message_action(tag, &menu_row(label, open)) {
+            Ok(row) => rows.push(row),
+            Err(err) => write(Level::Warn, &format!("no message row: {}", err.name())),
+         }
+      }
+      // Desktop has the menu on a person, and would show its tab as one more
+      // message row.
+      let tab = if phone() {
+         add_profile_tab(PROFILE, "TraceHide", 0)
+            .inspect_err(|err| write(Level::Warn, &format!("no profile tab: {}", err.name())))
+            .ok()
+      } else {
+         None
+      };
 
       let command = declare_command(
          0,
@@ -1541,17 +2253,32 @@ impl Plugin for TraceHide {
          .ok();
       STATE.with_borrow_mut(|state| state.header = header);
       HELD.set(Some(Held {
-         _hooks:   hooks,
-         _rows:    rows,
+         _hooks: hooks,
+         _rows: rows,
          _command: command,
+         tab,
       }));
 
-      load_dms().await;
-      settle_rows().await;
+      settle().await;
       Ok(())
    }
 
+   async fn deferred(tag: u32, _id: u64) {
+      if tag == SETTLE {
+         settle().await;
+      }
+   }
+
    fn rewrite(tag: u32, payload: &Payload) -> Verdict {
+      rows_returned();
+      // Phones may start this before anyone is signed in and tell of no READY.
+      // Desktop tells of both, and of account switches.
+      let me = current_user().unwrap_or(0);
+      let unsettled =
+         STATE.with_borrow_mut(|state| me != 0 && std::mem::replace(&mut state.settled, me) != me);
+      if unsettled && phone() {
+         defer(SETTLE, 0);
+      }
       match tag {
          MESSAGE => incoming(payload),
          CALL => {
@@ -1563,11 +2290,16 @@ impl Plugin for TraceHide {
    }
 
    async fn gateway_event(tag: u32, payload: &Payload) {
+      rows_returned();
       match tag {
          READY => {
-            load_dms().await;
-            settle_rows().await;
+            learn_ready(&payload.json());
+            if let Some(me) = current_user() {
+               STATE.with_borrow_mut(|state| state.settled = me);
+            }
+            settle().await;
          },
+         SETTINGS => learn_update(&payload.json()),
          CHANNEL_CREATED => {
             let Some((user, channel)) = dm_in(&payload.json()) else {
                return;
@@ -1578,6 +2310,7 @@ impl Plugin for TraceHide {
             });
             if hidden {
                hide_rows().await;
+               sync_mutes(false).await;
             }
          },
          CHANNEL_DELETED => {
@@ -1598,9 +2331,10 @@ impl Plugin for TraceHide {
       }
    }
 
-   async fn account_switched(_user: u64) {
-      // A DM brought back reaches every signed-in account's list, so the rows already hidden
-      // stay as they are until hiding goes off, and no more are hidden this session.
+   async fn account_switched(user: u64) {
+      // A DM brought back reaches every signed-in account's list, so the rows
+      // already hidden stay as they are until hiding goes off, and no more are
+      // hidden this session.
       with_state(|state| {
          if !state.several && !state.rows.is_empty() {
             write(
@@ -1609,10 +2343,14 @@ impl Plugin for TraceHide {
             );
          }
          state.several = true;
+         state.settled = user;
          state.page = None;
          state.taps.clear();
+         state.profiles.clear();
+         state.profile_users.clear();
       });
       load_dms().await;
+      sync_mutes(false).await;
    }
 
    async fn setting_changed(key: OptionsKey, settings: Options) {
@@ -1624,9 +2362,40 @@ impl Plugin for TraceHide {
          }
          redraw(state);
       });
-      if matches!(key, OptionsKey::HideRows) {
-         settle_rows().await;
+      match key {
+         OptionsKey::HideRows => settle_rows().await,
+         OptionsKey::MuteDms => sync_mutes(true).await,
+         _ => {},
       }
+   }
+
+   fn action_visible(tag: u32, message: &Message) -> bool {
+      let Some(author) = message.author().and_then(|author| author.id()) else {
+         return false;
+      };
+      let me = current_user();
+      with_state(|state| {
+         match tag {
+            HIDE_AUTHOR => Some(author) != me && !state.listed(author),
+            UNHIDE_AUTHOR => state.listed(author),
+            _ => false,
+         }
+      })
+   }
+
+   async fn message_action(tag: u32, _child: Option<u32>, message: &Message) {
+      let Some(author) = message.author() else {
+         return;
+      };
+      let Some(user) = author.id() else {
+         return;
+      };
+      let said = match tag {
+         HIDE_AUTHOR => hide_user(user, author.username()).await,
+         UNHIDE_AUTHOR => unhide_user(user).await,
+         _ => return,
+      };
+      toast(&said);
    }
 
    fn menu_action_visible(tag: u32, _target: MenuTarget, id: u64) -> bool {
@@ -1644,7 +2413,7 @@ impl Plugin for TraceHide {
 
    async fn menu_action(tag: u32, _child: Option<u32>, _target: MenuTarget, id: u64) {
       let said = match tag {
-         HIDE_USER => hide_user(id).await,
+         HIDE_USER => hide_user(id, None).await,
          UNHIDE_USER => unhide_user(id).await,
          HIDE_GUILD => hide_guild(id).await,
          UNHIDE_GUILD => unhide_guild(id),
@@ -1678,7 +2447,7 @@ impl Plugin for TraceHide {
             set_active(false, false).await;
             "TraceHide is off.".to_owned()
          },
-         (Some("hide"), Some(user)) => hide_user(user).await,
+         (Some("hide"), Some(user)) => hide_user(user, None).await,
          (Some("unhide"), Some(user)) => unhide_user(user).await,
          (Some("server"), _) => {
             match place.guild {
@@ -1733,6 +2502,25 @@ impl Plugin for TraceHide {
             });
          },
          (PANIC, UiEvent::Press) => panic().await,
+         (PROFILE, UiEvent::Opened(user)) => {
+            if let Err(err) = show_profile(user) {
+               write(
+                  Level::Warn,
+                  &format!("the profile tab was not drawn: {}", err.name()),
+               );
+            }
+         },
+         (PROFILE_TAPS.., UiEvent::Press) => {
+            let user = with_state(|state| {
+               state
+                  .profile_users
+                  .get(usize::try_from(tag - PROFILE_TAPS).ok()?)
+                  .copied()
+            });
+            if let Some(user) = user {
+               toast(&toggle_user(user).await);
+            }
+         },
          (TAPS.., UiEvent::Press) => {
             let tap = with_state(|state| {
                state
